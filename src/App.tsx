@@ -1,119 +1,200 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { AppHeader } from './components/app/AppHeader';
 import { PromptInput } from './components/app/PromptInput';
 import { ResultsSection } from './components/app/ResultsSection';
 import { NameDetailDrawer } from './components/app/NameDetailDrawer';
 import { EmptyState } from './components/app/EmptyState';
 import { LoadingState } from './components/app/LoadingState';
+import { loadHistory, saveHistory } from './services/history';
+import { HistorySection } from './components/app/HistorySection';
+
+
+export type HistoryItem = {
+  id: string;
+  prompt: string;
+  industry: string;
+  extensions: string[];
+  results: NameResult[];
+  createdAt: number;
+};
 
 export type NameResult = {
   id: string;
   name: string;
-  domains: {
-    com: boolean;
-    io: boolean;
-    ai: boolean;
-    app: boolean;
-  };
-  socials: {
-    instagram: boolean;
-    twitter: boolean;
-    linkedin: boolean;
-    tiktok: boolean;
-  };
-  explanation: string;
   brandability: number;
+  explanation?: string;
+
+  domains?: {
+    domain: string;
+    extension: string;
+  }[];
+
+  socials?: {
+    platform: string;
+    handle: string;
+    available: boolean;
+  }[];
 };
 
+
+
+
 export default function App() {
+
+type ViewMode = 'generator' | 'history';
+
+const [view, setView] = useState<ViewMode>('generator');
+const [history, setHistory] = useState<HistoryItem[]>([]);
+
+useEffect(() => {
+  setHistory(loadHistory());
+}, []);
+
   const [results, setResults] = useState<NameResult[]>([]);
   const [loading, setLoading] = useState(false);
   const [selectedName, setSelectedName] = useState<NameResult | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawerLoading, setDrawerLoading] = useState(false);
+  const [selectedExtensions, setSelectedExtensions] = useState<string[]>([]);
 
-  const handleGenerate = async (prompt: string, industry: string, preferredExtensions: string[]) => {
+
+
+  const handleGenerate = async (
+    prompt: string,
+    industry: string,
+    preferredExtensions: string[]
+  ) => {
     setLoading(true);
-    
-    // Simulate API call
-    await new Promise(resolve => setTimeout(resolve, 2000));
-    
-    // Mock results
-    const mockResults: NameResult[] = [
-      {
-        id: '1',
-        name: 'Brandify',
-        domains: { com: true, io: true, ai: false, app: true },
-        socials: { instagram: true, twitter: true, linkedin: true, tiktok: false },
-        explanation: 'A blend of "brand" and "simplify", perfect for a SaaS product that makes branding easier.',
-        brandability: 95,
-      },
-      {
-        id: '2',
-        name: 'Namescape',
-        domains: { com: false, io: true, ai: true, app: true },
-        socials: { instagram: false, twitter: true, linkedin: true, tiktok: true },
-        explanation: 'Combines "name" with "landscape", suggesting a vast space of naming possibilities.',
-        brandability: 88,
-      },
-      {
-        id: '3',
-        name: 'Nymly',
-        domains: { com: true, io: true, ai: true, app: true },
-        socials: { instagram: true, twitter: true, linkedin: true, tiktok: true },
-        explanation: 'A playful, modern take on "namely", easy to pronounce and memorable.',
-        brandability: 92,
-      },
-      {
-        id: '4',
-        name: 'Brandbase',
-        domains: { com: true, io: false, ai: true, app: true },
-        socials: { instagram: true, twitter: false, linkedin: true, tiktok: true },
-        explanation: 'Suggests a foundational platform for brand building and naming.',
-        brandability: 85,
-      },
-      {
-        id: '5',
-        name: 'Namora',
-        domains: { com: true, io: true, ai: true, app: false },
-        socials: { instagram: true, twitter: true, linkedin: true, tiktok: true },
-        explanation: 'A unique, pronounceable name with a modern, tech-forward feel.',
-        brandability: 90,
-      },
-    ];
-    
-    setResults(mockResults);
-    setLoading(false);
+    setResults([]);
+    setSelectedExtensions(preferredExtensions);
+    try {
+      const response = await fetch("http://localhost:8000/generate-names", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          prompt,
+          industry,
+          extensions: preferredExtensions,
+        }),
+      });
+
+      if (!response.ok) {
+        throw new Error("API request failed");
+      }
+
+      const data = await response.json();
+      setResults(data.results);
+
+    const item: HistoryItem = {
+    id: crypto.randomUUID(),
+    prompt,
+    industry,
+    extensions: preferredExtensions,
+    results: data.results,
+    createdAt: Date.now(),
   };
 
-  const handleNameClick = (name: NameResult) => {
-    setSelectedName(name);
-    setDrawerOpen(true);
+  const updated = saveHistory(item);
+  setHistory(updated);
+
+    } catch (error) {
+      console.error(error);
+      alert("Something went wrong while generating names.");
+    } finally {
+      setLoading(false);
+    }
+
+
   };
+
+
+  const handleNameClick = async (name: NameResult) => {
+  // Open drawer instantly
+  setDrawerOpen(true);
+  setDrawerLoading(true);
+  setSelectedName(name);
+
+  try {
+    // Call backend
+    const response = await fetch("http://localhost:8000/check-availability", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        name: name.name,
+        extensions: selectedExtensions,
+      }),
+    });
+
+    if (!response.ok) {
+      throw new Error("Failed to fetch availability");
+    }
+
+    const data = await response.json();
+
+    // Merge backend response
+    setSelectedName(prev =>
+      prev
+        ? {
+            ...prev,
+            domains: data.domains,
+            socials: data.socials,
+          }
+        : prev
+    );
+  } catch (error) {
+    console.error(error);
+  } finally {
+    // Stop loading
+    setDrawerLoading(false);
+  }
+};
+
+
 
   return (
     <div className="min-h-screen bg-gray-50">
-      <AppHeader />
+      <AppHeader view={view} onChangeView={setView} />
       
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        <PromptInput onGenerate={handleGenerate} />
-        
-        <div className="mt-8">
-          {loading ? (
-            <LoadingState />
-          ) : results.length > 0 ? (
-            <ResultsSection 
-              results={results} 
-              onNameClick={handleNameClick}
-            />
-          ) : (
-            <EmptyState />
-          )}
-        </div>
+      <main className="max-w-7xl mx-auto px-4 py-8">
+        {view === 'generator' && (
+          <>
+            <PromptInput onGenerate={handleGenerate} />
+
+            <div className="mt-8">
+              {loading ? (
+                <LoadingState />
+              ) : results.length > 0 ? (
+                <ResultsSection
+                  results={results}
+                  onNameClick={handleNameClick}
+                />
+              ) : (
+                <EmptyState />
+              )}
+            </div>
+          </>
+        )}
+
+        {view === 'history' && (
+          <HistorySection
+            history={history}
+            onSelect={(item) => {
+              setResults(item.results);
+              setView('generator');
+            }}
+          />
+        )}
       </main>
+
 
       <NameDetailDrawer
         name={selectedName}
         open={drawerOpen}
+        loading={drawerLoading}
         onClose={() => setDrawerOpen(false)}
       />
     </div>
